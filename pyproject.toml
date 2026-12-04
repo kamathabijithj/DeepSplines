@@ -6,3 +6,16 @@ requires = [
     "wheel"
 ]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# napari, npe2 and anyio (installed in /opt/venv) ship pytest plugins that fail to
+# import or emit deprecation warnings; they are not used here
+addopts = "-p no:napari -p no:napari-plugin-engine -p no:npe2 -p no:anyio"
+filterwarnings = [
+    # torch.cuda.set_sync_debug_mode warns that it is experimental
+    "ignore:Synchronization debug mode is a prototype:UserWarning",
+    # raised inside torch when torch.compile imports inductor
+    "ignore:`torch.jit.script_method` is deprecated:DeprecationWarning",
+]
