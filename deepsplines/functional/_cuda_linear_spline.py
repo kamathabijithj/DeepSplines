@@ -260,7 +260,7 @@ def backward(grad_out, x, coefficients, x_min, step, linear_weight=None,
         span = 0  # too many bins: add to global memory directly
     copies = (THREADS // 32 if 0 < span <= PER_WARP_MAX_SPAN else 1)
     copies = max(1, min(copies, MAX_SMEM_BYTES // max(1, 4 * span * K)))
-    w = linear_weight
+    w = linear_weight.contiguous() if linear_weight is not None else None
     args = [ctypes.c_void_p(g.data_ptr()), ctypes.c_void_p(x.data_ptr()),
             ctypes.c_void_p(c.data_ptr()),
             ctypes.c_void_p(w.data_ptr() if w is not None else 0),

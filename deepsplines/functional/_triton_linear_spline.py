@@ -175,6 +175,9 @@ def triton_forward(x, coefficients, x_min, step, linear_weight=None,
     y = torch.empty_like(x)
     A, K, numel, S, int64 = _layout(x, c)
     linear = linear_weight is not None
+    if linear:  # the kernel indexes them with stride 1
+        linear_weight = linear_weight.contiguous()
+        linear_bias = linear_bias.contiguous()
     if numel > 0:
         _fwd_kernel[(triton.cdiv(numel, BLOCK), )](
             x, c, linear_weight if linear else c,
@@ -232,6 +235,8 @@ def fused_backward(grad_out, x, coefficients, x_min, step,
     x = x.contiguous()
     g = grad_out.contiguous()
     c = coefficients.contiguous()
+    if linear_weight is not None:  # the kernels index it with stride 1
+        linear_weight = linear_weight.contiguous()
     A, K = c.shape
     need_acc = need_c or need_linear
     out = None
