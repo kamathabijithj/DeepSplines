@@ -6,7 +6,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from deepsplines.functional import linear_spline
+from deepsplines.functional import linear_spline, project_slopes
+from deepsplines.functional.constraints import check_slope_bounds
 
 __all__ = ['LinearSpline', 'grid_from_size_range']
 
@@ -77,10 +78,24 @@ class LinearSpline(nn.Module):
             of this function at the knots.
         linear_term (bool): if True, learn an extra ``b1 * x + b0`` per
             spline (initialised to zero), evaluated inside the spline op.
+            Not available with slope bounds.
         backend (str): 'auto' (default: fused Triton kernels for CUDA
             inputs in float32, float16 or bfloat16, plain PyTorch
             otherwise), 'torch' or 'triton'. See
             ``deepsplines.functional.linear_spline``.
+        slope_min, slope_max (float or None): bounds on the slopes of the
+            splines (default None: no bound).
+
+    Slope bounds: with ``slope_min`` and/or ``slope_max``, the spline
+    evaluated is that of ``projected_coefficients``: the slopes of the
+    trained ``coefficients`` clamped to the bounds (see
+    ``deepsplines.functional.project_slopes``, the projection of BIG's
+    LinearSpline). The bounds then hold for the whole function, including
+    its extrapolation: e.g. ``slope_min=0, slope_max=1`` gives
+    non-decreasing, 1-Lipschitz activations. ``relu_slopes``, ``tv2``,
+    ``num_active_knots``, ``sparsify`` and ``deepsplines.regularizers`` use
+    the projected coefficients. The projection adds a few small ops per
+    call, before the spline op.
 
     Mixed precision: under ``torch.autocast`` (float16/bfloat16 inputs,
     float32 parameters) the spline is computed in float32 and its output
@@ -91,7 +106,8 @@ class LinearSpline(nn.Module):
         linear_weight, linear_bias: (A,), only if linear_term.
     """
     def __init__(self, num_activations, num_knots, x_min, x_max,
-                 init='leaky_relu', linear_term=False, backend='auto'):
+                 init='leaky_relu', linear_term=False, backend='auto',
+                 slope_min=None, slope_max=None):
         super().__init__()
         if int(num_activations) < 1:
             raise ValueError('num_activations must be a positive integer.')
@@ -99,6 +115,12 @@ class LinearSpline(nn.Module):
             raise ValueError('num_knots must be at least 2.')
         if not float(x_max) > float(x_min):
             raise ValueError('x_max must be larger than x_min.')
+        slope_min, slope_max = check_slope_bounds(slope_min, slope_max)
+        if linear_term and (slope_min is not None or slope_max is not None):
+            raise ValueError('linear_term cannot be combined with slope '
+                             'bounds: the bounds apply to the whole '
+                             'function, and the spline already contains '
+                             'its linear part.')
 
         self.num_activations = int(num_activations)
         self.num_knots = int(num_knots)
@@ -108,6 +130,8 @@ class LinearSpline(nn.Module):
         self.init = init
         self.linear_term = bool(linear_term)
         self.backend = backend
+        self.slope_min = slope_min
+        self.slope_max = slope_max
 
         knots = self.x_min + self.step * torch.arange(self.num_knots,
                                                       dtype=torch.float64)
@@ -131,9 +155,18 @@ class LinearSpline(nn.Module):
         return cls(num_activations, int(size), -half * T, half * T,
                    **kwargs)
 
+    @property
+    def projected_coefficients(self):
+        """ (A, K) coefficients with the slope bounds applied (see the class
+        docstring); ``coefficients`` itself without bounds. Differentiable.
+        The linear term is not included. """
+        return project_slopes(self.coefficients, self.step, self.slope_min,
+                              self.slope_max)
+
     def effective_coefficients(self):
-        """ (A, K) coefficients actually evaluated (linear term folded). """
-        c = self.coefficients
+        """ (A, K) coefficients actually evaluated (slope bounds applied,
+        linear term folded). """
+        c = self.projected_coefficients
         if self.linear_term:
             c = (c + self.linear_weight.unsqueeze(1) * self.knots +
                  self.linear_bias.unsqueeze(1))
@@ -141,14 +174,15 @@ class LinearSpline(nn.Module):
 
     def forward(self, x):
         """ x: (N, C, *) with C % num_activations == 0. Returns x.shape.
-        One autograd node: the grouping and the linear term are done inside
-        the op. """
+        Without slope bounds, one autograd node: the grouping and the linear
+        term are done inside the op. """
+        c = self.projected_coefficients
         if self.linear_term:
-            return linear_spline(x, self.coefficients, self.x_min, self.step,
+            return linear_spline(x, c, self.x_min, self.step,
                                  backend=self.backend,
                                  linear_weight=self.linear_weight,
                                  linear_bias=self.linear_bias)
-        return linear_spline(x, self.coefficients, self.x_min, self.step,
+        return linear_spline(x, c, self.x_min, self.step,
                              backend=self.backend)
 
     @property
@@ -162,10 +196,11 @@ class LinearSpline(nn.Module):
         """
         (A, K-2) slope changes a_k = (c_{k+1} - 2 c_k + c_{k-1}) / step at
         the interior knots t_1 ... t_{K-2}, so that
-        f(x) = c_0 + s_0 (x - t_0) + sum_k a_k ReLU(x - t_k).
-        The linear term does not change them.
+        f(x) = c_0 + s_0 (x - t_0) + sum_k a_k ReLU(x - t_k), with c the
+        projected coefficients (slope bounds applied). The linear term does
+        not change them.
         """
-        c = self.coefficients
+        c = self.projected_coefficients
         return (c[:, 2:] - 2 * c[:, 1:-1] + c[:, :-2]) / self.step
 
     def tv2(self):
@@ -189,6 +224,12 @@ class LinearSpline(nn.Module):
         any, is not changed. TV(2) training makes many a_k small but never
         exactly zero; this post-processing step removes them.
 
+        With slope bounds, it starts from the projected coefficients and
+        stores the result in ``coefficients``. Removing knots changes the
+        slopes to their right, so where that takes a slope past a bound,
+        the projection clamps it again when the spline is evaluated (which
+        puts a smaller knot back).
+
         Args:
             threshold (float >= 0).
             mode (str):
@@ -208,7 +249,7 @@ class LinearSpline(nn.Module):
             raise ValueError('threshold must be non-negative.')
         if mode not in ('drop', 'merge'):
             raise ValueError(f"mode must be 'drop' or 'merge', got {mode!r}.")
-        c = self.coefficients.double()
+        c = self.projected_coefficients.double()
         step = self.step
         a = (c[:, 2:] - 2 * c[:, 1:-1] + c[:, :-2]) / step
         keep = a.abs() > float(threshold)
@@ -234,7 +275,10 @@ class LinearSpline(nn.Module):
         return keep.sum(1)
 
     def extra_repr(self):
-        return (f'num_activations={self.num_activations}, '
-                f'num_knots={self.num_knots}, '
-                f'range=[{self.x_min:.4g}, {self.x_max:.4g}], '
-                f'init={self.init!r}, linear_term={self.linear_term}')
+        s = (f'num_activations={self.num_activations}, '
+             f'num_knots={self.num_knots}, '
+             f'range=[{self.x_min:.4g}, {self.x_max:.4g}], '
+             f'init={self.init!r}, linear_term={self.linear_term}')
+        if self.slope_min is not None or self.slope_max is not None:
+            s += f', slope_min={self.slope_min}, slope_max={self.slope_max}'
+        return s

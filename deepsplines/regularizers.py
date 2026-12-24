@@ -29,10 +29,11 @@ def spline_modules(model_or_modules):
 
 
 def _groups(modules):
-    """ Coefficient tensors grouped by (num_knots, step, dtype, device). """
+    """ Coefficient tensors grouped by (num_knots, step, dtype, device):
+    the projected coefficients of the splines with slope bounds. """
     groups = defaultdict(list)
     for m in modules:
-        c = m.coefficients
+        c = m.projected_coefficients
         groups[(m.num_knots, m.step, c.dtype, c.device)].append(c)
     return groups
 
@@ -46,7 +47,8 @@ def tv2(model_or_modules):
     i.e. the sum of |slope changes| at the knots (the l1 norm of the ReLU
     coefficients). Equal to ``sum(m.tv2().sum() for m in modules)``, and to
     the legacy ``DSModule.TV2()`` for the same coefficients. The linear term
-    of a spline does not contribute.
+    of a spline does not contribute. For splines with slope bounds, c are
+    the projected coefficients (the spline actually evaluated).
 
     Returns:
         0-dim tensor (a zero tensor on the CPU if there are no splines).
