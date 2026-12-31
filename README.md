@@ -1,9 +1,16 @@
-# DeepSplines
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/deepsplines-logo-dark.png">
+    <img alt="DeepSplines" src="assets/deepsplines-logo-light.png" width="480">
+  </picture>
+</p>
 
-![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)
-![PyTorch 2.11](https://img.shields.io/badge/PyTorch-2.11-ee4c2c?logo=pytorch&logoColor=white)
-![Triton 3.6](https://img.shields.io/badge/Triton-3.6-555555)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+<p align="center">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white">
+  <img alt="PyTorch 2.11" src="https://img.shields.io/badge/PyTorch-2.11-ee4c2c?logo=pytorch&logoColor=white">
+  <img alt="Triton 3.6" src="https://img.shields.io/badge/Triton-3.6-555555">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
 
 Learnable activation functions for PyTorch. A `LinearSpline` layer gives every
 neuron, or every channel, its own piecewise-linear activation, trained with the
@@ -62,24 +69,28 @@ with few knots [1, 3].
 
 [`examples/classification_2d.py`](examples/classification_2d.py) trains small
 fully connected networks to tell whether a point of [−1, 1]² lies inside an S
-shape (the toy problem of [1]), with ReLU, PReLU and DeepSplines activations.
-It prints a table and saves the learned probability maps in
-`classification_maps.png`.
+shape (the toy problem of [1]), with ReLU, PReLU and DeepSplines activations:
 
 ```bash
 python examples/classification_2d.py
 ```
 
+It prints a table and saves the learned probability maps:
+
+![Probability maps learned by the ReLU, PReLU and DeepSplines networks](assets/classification_maps.png)
+
+Each panel shows the predicted probability that a point lies inside the S
+(outlined in orange), for one activation (rows) and one network (columns).
 Test accuracy:
 
 | activation | (2, 4, 1) | (2, 40, 1) | (2, 6, 6, 1) |
 |---|:---:|:---:|:---:|
-| ReLU | 82.21 % | 93.00 % | 96.89 % |
-| PReLU | 86.52 % | 94.45 % | 97.60 % |
-| **DeepSplines** | **98.45 %** | **98.83 %** | **97.72 %** |
+| ReLU | 85.29 % | 95.41 % | 98.08 % |
+| PReLU | 81.80 % | 93.24 % | 98.30 % |
+| **DeepSplines** | **98.51 %** | **98.88 %** | **98.75 %** |
 
-Each network is trained for 500 epochs on 1500 points (one run, seed 0) on an
-NVIDIA V100 GPU, and tested on a 200 × 200 grid.
+Each network is trained for 500 epochs on 1500 points on one CPU thread, and
+tested on a 200 × 200 grid.
 
 ## Installation
 
